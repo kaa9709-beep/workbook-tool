@@ -108,6 +108,10 @@ function sentences(line, en) {
 // Title: "# ..." / "본문 1 ..." / any short line with no [ ] and no sentence-ending punctuation ("14-E", "프린트 1번").
 const isTitle = line => /^본문\s*\d/.test(line) || (line.length <= 30 && !/[\[\]]/.test(line) && !/[.!?]["'”’)]*$/.test(line));
 
+// A short label that is always a title, never a 소제목: a name and a number ("본문 1", "프린트 5번", "Lesson 3")
+// or a number-dash code ("14-E", "17-2"). Wrapped PDF lines have more words or punctuation, so they are not taken for one.
+const TITLE_LABEL = /^(?:\d+\s*[-–]\s*[0-9A-Za-z가-힣]{1,4}|[A-Z가-힣][A-Za-z가-힣]{0,9}\s*\d{1,3}\s*[번과강회]?)$/;
+
 // 씨드 번호 O: ➊…⓴, then (21)… followed by a 반 칸. Splits a numbered line into [{ n, s }] with the numbers removed.
 function numberedSentences(line) {
   const marks = [...line.matchAll(/([➊-➓⓫-⓴]|\(\d+\)(?= ))[\s ]*/g)];
@@ -118,21 +122,41 @@ function numberedSentences(line) {
 // A line with 한글 (or starting with "=") is the 해석 of the English line above, even across a blank line;
 // a blank line ends a paragraph. A multi-sentence English line is split into sentences and paired with its 해석 by count.
 // 씨드 번호 O lines (➊ …) are split and paired by their numbers instead, so the 씨드's own sentence choices hold; * notes are skipped.
+// 소제목 (번호 O only): a line without numbers just above numbered English that is not the 본문's title — the 본문 has no
+// English yet, or the numbers go on (➌, not ➊) — or a 한글 line while 해석 are still missing (해설자:, 스토리텔링의 …).
+// It goes on the next paragraph as para.head = { en, ko } (k-th 한글 소제목 = k-th English one), outside the sentences,
+// so only the whole-paragraph types (문단 빈칸, 어법 고치기) show it.
 function parse(text) {
   const sections = [];
   sections.warns = [];
-  let sec = null, para = null, group = null, gpara = null; // group: the sentences of the last English line, in gpara
+  let sec = null, para = null, group = null, gpara = null, head = null; // group: the sentences of the last English line, in gpara
   const pool = []; // numbered English sentences (번호 O) still waiting for their 해석, across sub-headings
-  const newSec = title => { sec = { title, paras: [] }; para = group = null; sections.push(sec); };
-  text.split(/\r?\n/).forEach((raw, i) => {
-    const line = raw.trim();
+  const newSec = title => { sec = { title, paras: [], heads: [] }; para = group = head = null; sections.push(sec); };
+  const lines = text.split(/\r?\n/).map(l => l.trim());
+  const nextNumbered = i => { // the next line with text, if it is numbered
+    for (let j = i + 1; j < lines.length; j++) if (lines[j] && !lines[j].startsWith('*')) return numberedSentences(lines[j]) && lines[j];
+    return null;
+  };
+  lines.forEach((line, i) => {
     if (!line) { para = null; return; }
     if (line.startsWith('*')) return; // 씨드 주석
     if (line.startsWith('#')) return newSec(line.slice(1).trim());
     const hangul = /[가-힣]/.test(line.replace(BRACKET, ''));
     const seedKo = hangul && pool.some(g => !g.ko) && numberedSentences(line);
-    // After numbered English, a 한글 line without numbers is a heading (해설자:, 소제목), not a 해석
-    if (hangul && !seedKo && !line.startsWith('=') && group && group[0].n) return newSec(line);
+    if (!line.startsWith('=') && !numberedSentences(line) && !TITLE_LABEL.test(line)) {
+      if (hangul && sec && pool.some(g => g.sec === sec && !g.ko)) { // 한글 소제목
+        const h = sec.heads.find(h => !h.ko);
+        if (h) h.ko = line;
+        return;
+      }
+      const next = !hangul && sec && nextNumbered(i);
+      if (next && !/[가-힣]/.test(next) && (!sec.paras.length || numberedSentences(next)[0].n !== '➊')) { // English 소제목
+        head = { en: line, ko: '' };
+        sec.heads.push(head);
+        para = null;
+        return;
+      }
+    }
     const awaitingKo = group && group.every(g => !g.ko);
     if (!line.startsWith('=') && !(hangul && (awaitingKo || seedKo)) && (isTitle(line) || (hangul && !group))) return newSec(line);
     if (!sec) newSec('');
@@ -159,6 +183,7 @@ function parse(text) {
     }
     const nums = numberedSentences(line), sents = nums ? nums.map(x => x.s) : sentences(line, true);
     if (!para || sents.length > 1 || (group && group.length > 1)) { para = []; sec.paras.push(para); }
+    if (head) { para.head = head; head = null; }
     group = sents.map((en, j) => nums ? { en, ko: '', n: nums[j].n } : { en, ko: '' });
     if (nums) pool.push(...group.map(g => Object.assign(g, { sec })));
     gpara = para;
@@ -167,10 +192,15 @@ function parse(text) {
   sections.forEach(s => {
     const missing = pool.filter(g => g.sec === s && !g.ko).map(g => g.n);
     if (missing.length) sections.warns.push(`${s.title || '제목 없는 본문'}: 해석이 없는 번호 ${missing.join(' ')}`);
+    const noKo = s.heads.filter(h => !h.ko).map(h => h.en);
+    if (noKo.length) sections.warns.push(`${s.title || '제목 없는 본문'}: 해석이 없는 소제목 ${noKo.join(', ')}`);
   });
   pool.forEach(g => { delete g.sec; });
   return sections;
 }
+
+// A 본문's paragraphs as text ('en' or 'ko'), each 소제목 as its own paragraph before the one it heads (문단 빈칸, 어법 고치기).
+const paraTexts = (s, key) => s.paras.flatMap(p => [...(p.head ? [p.head[key]] : []), p.map(st => st[key]).filter(Boolean).join(' ')]);
 
 function warnings(text) {
   const out = [];
@@ -251,7 +281,9 @@ function setupPage(build, example, storeKey, onToggle, inputStore = storeKey) {
     const r = build(mode(), text);
     $('outQ').innerHTML = r.q; $('outA').innerHTML = r.a;
     const titles = (r.titles || parse(text).map(s => s.title)).filter(Boolean); // r.titles: page with its own input format
+    const heads = r.titles ? [] : parse(text).flatMap(s => s.heads.map(h => `${s.title || '본문'}: ${h.en}${h.ko ? ' / ' + h.ko : ''}`));
     $('warnings').innerHTML = (titles.length ? `<p class="note"><b>찾은 본문 ${titles.length}개</b>: ${titles.map(esc).join(' · ')}</p>` : '') +
+      (heads.length ? `<p class="note"><b>찾은 소제목 ${heads.length}개</b> (영어 / 한글)<br>${heads.map(esc).join('<br>')}</p>` : '') +
       (r.titles ? [] : warnings(text)).concat(r.warns || []).map(w => `<p class="warn">${esc(w)}</p>`).join('') +
       (r.notes && r.notes.length ? `<p class="note"><b>${r.notesTitle}</b>${r.notesHint || (r.notes.some(n => typeof n !== 'string') ? ' — 체크를 풀면 그 단어는 원래대로 둡니다.' : '')}<br>${r.notes.map(noteHtml).join('<br>')}</p>` : '') +
       (r.html || '');

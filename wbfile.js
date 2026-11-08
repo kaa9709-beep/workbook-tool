@@ -445,7 +445,7 @@ function paragraphFile(files, secs, o = {}) {
   const newPage = () => hwpPara(T.pageLine, inner8(T.pageLine), true);
   let inst = 1000, k = 0;
   secs.forEach((s, i) => {
-    const paras = s.paras.map(p => p.map(st => st.en).join(' ')), kos = s.paras.map(p => p.map(st => st.ko).filter(Boolean).join(' '));
+    const paras = paraTexts(s, 'en'), kos = paraTexts(s, 'ko');
     const title = xmlEsc(s.title || '');
     // the 미주: title (from 본문 2 on with an empty line above it, apart from the previous 본문), then the passage with the answers marked
     const head = (i ? hwpPara(T.noteTitle, `<hp:run charPrIDRef="${T.noteTitleId}"/>`) : '') + hwpPara(T.noteTitle, hwpRun(T.noteTitleId, title));

@@ -136,12 +136,17 @@ function build(mode, text) {
   if (mode === 'paragraph') {
     // Each 본문 twice: with 해석, then without.
     for (const s of secs) {
-      const paras = s.paras.map(p => p.map(st => st.en).join(' '));
+      const paras = paraTexts(s, 'en');
       const blanked = paras.map(p => `<p style="${P}">${esc(p).replace(BRACKET, (_, b) => blankWords(b.replace(/^\s*\+/, '')))}</p>`).join('');
-      const ko = s.paras.flat().map(st => st.ko).filter(Boolean).join(' ');
+      // one 해석 paragraph, cut only at a 소제목 (its 해석 on its own line)
+      const ko = [];
+      s.paras.forEach(p => {
+        const t = p.map(st => st.ko).filter(Boolean).join(' ');
+        if (p.head) ko.push(p.head.ko, t); else if (!ko.length) ko.push(t); else ko[ko.length - 1] = (ko[ko.length - 1] + ' ' + t).trim();
+      });
       title(q, s.title);
       q.push(blanked);
-      if (ko) q.push(`<p style="${KO}">${esc(ko)}</p>`);
+      ko.filter(Boolean).forEach(x => q.push(`<p style="${KO}">${esc(x)}</p>`));
       title(q, s.title);
       q.push(blanked);
       title(a, s.title);

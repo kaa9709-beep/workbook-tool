@@ -140,7 +140,7 @@ function fixMap(text) {
   const secs = [], warns = [];
   for (const s of parse(text)) {
     let n = 0;
-    const paras = s.paras.map(p => p.map(st => st.en).join(' ')).map(p => {
+    const paras = paraTexts(s, 'en').map(p => {
       const items = [];
       const str = p.replace(BRACKET, (_, b) => {
         const k = b.indexOf('=');

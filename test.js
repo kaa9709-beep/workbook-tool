@@ -369,10 +369,52 @@ const twoParas = `본문 3
 assert.deepStrictEqual(lines(classTool.build('example', twoParas).q).filter(l => /[가-힣]\./.test(l)), ['가.', '나.', '마.']);
 console.log('수업용 자료 checks passed');
 
+// 소제목: a line marked with □, kept on its own line (without □) in every 씨드; numbers run on across it
+const subIn = '■ 본문 1\n□ Into a New World of Storytelling\nStorytelling is a unique activity that defines\nhumans. People have always shared stories.\n' +
+  '□ Two Examples\nEven today, storytelling plays a crucial role in\nour lives.\n□ 스토리텔링의 새로운 세상으로\n' +
+  '스토리텔링은 인간을 정의하는 특별한 활동이다. 사람들은\n항상 이야기를 공유해 왔다.\n□ 두 가지 예\n오늘날에도 스토리텔링은 중대한 역할을 한다.';
+r = seedTool.build('num', subIn);
+const subNum = lines(r.q);
+assert.deepStrictEqual(subNum, ['본문 1', 'Into a New World of Storytelling',
+  `➊${H}Storytelling is a unique activity that defines humans. ➋${H}People have always shared stories.`, 'Two Examples',
+  `➌${H}Even today, storytelling plays a crucial role in our lives.`, '스토리텔링의 새로운 세상으로',
+  `➊${H}스토리텔링은 인간을 정의하는 특별한 활동이다. ➋${H}사람들은 항상 이야기를 공유해 왔다.`, '두 가지 예', `➌${H}오늘날에도 스토리텔링은 중대한 역할을 한다.`]);
+assert.deepStrictEqual([...r.warns], []);
+assert(r.html.includes('찾은 소제목 2개'));
+assert.deepStrictEqual(lines(seedTool.build('line', subIn).q).slice(0, 4), ['본문 1', 'Into a New World of Storytelling', '스토리텔링의 새로운 세상으로', 'Storytelling is a unique activity that defines humans.']);
+assert.deepStrictEqual(lines(seedTool.build('line', subIn).q).slice(7, 9), ['Two Examples', '두 가지 예']);
+// unmarked, a short line is just text: no guessing
+assert(seedTool.build('num', subIn.replace(/□ /g, '')).q.includes('Into a New World of Storytelling Storytelling is'));
+// …and that 번호 O 씨드 read by the workbook tools: 소제목 are not titles; kept in 문단 빈칸 · 어법 고치기, left out of the rest
+const subSeed = subNum.join('\n');
+let ps = vocabTool.parse(subSeed);
+assert.deepStrictEqual([...ps.map(s => s.title)], ['본문 1']);
+assert.deepStrictEqual([...ps[0].heads].map(h => h.en + '/' + h.ko), ['Into a New World of Storytelling/스토리텔링의 새로운 세상으로', 'Two Examples/두 가지 예']);
+assert.deepStrictEqual([...ps[0].paras.flat()].map(s => s.ko.slice(0, 5)), ['스토리텔링', '사람들은 ', '오늘날에도']);
+assert.deepStrictEqual([...vocabTool.warnings(subSeed)], []);
+const subVocab = subSeed.replace('unique', '[unique]');
+r = vocabTool.build('paragraph', subVocab);
+assert.deepStrictEqual(lines(r.q).slice(0, 8), ['본문 1', 'Into a New World of Storytelling', `Storytelling is a ${'_'.repeat(10)} activity that defines humans. People have always shared stories.`,
+  'Two Examples', 'Even today, storytelling plays a crucial role in our lives.', '스토리텔링의 새로운 세상으로',
+  '스토리텔링은 인간을 정의하는 특별한 활동이다. 사람들은 항상 이야기를 공유해 왔다.', '두 가지 예']);
+assert(!vocabTool.build('sentence', subVocab).q.includes('Two Examples'), '문장 빈칸 leaves 소제목 out');
+r = grammarTool.build('fix', subSeed.replace('plays', '[play = plays]'));
+assert.deepStrictEqual(lines(r.q).slice(0, 5), ['본문 1 (1개)', 'Into a New World of Storytelling', 'Storytelling is a unique activity that defines humans. People have always shared stories.', 'Two Examples', 'Even today, storytelling play a crucial role in our lives.']);
+// Narrator: / 해설자: right under the title; titles that are no label still start a 본문 when ➊ comes again after English
+ps = vocabTool.parse(`View & Talk 1\nNarrator:\n➊${H}A b. ➋${H}C d.\n해설자:\n➊${H}가. ➋${H}나.\nThe Moon Trip\n➊${H}E f.\n➊${H}다.`);
+assert.deepStrictEqual([...ps].map(s => s.title + ':' + [...s.heads].map(h => h.en + h.ko).join()), ['View & Talk 1:Narrator:해설자:', 'The Moon Trip:']);
+assert.deepStrictEqual([...ps.warns], []);
+
 // 수업 자료 파일 (자료.html + hwpx.js): 씨드 → 한글 파일
 const fileTool = {}, plain = x => JSON.parse(JSON.stringify(x)); // values from the vm context, as plain data
 vm.runInNewContext(common + fs.readFileSync(__dirname + '/hwpx.js', 'utf8') + fs.readFileSync(__dirname + '/자료.html', 'utf8').match(/<script>([\s\S]*)<\/script>/)[1]
   + ';Object.assign(out, { passages, warnings, setNum, lineCount, unzip, topParas, readTemplate, makeFile, pagePlan, LINE_GAP });', { out: fileTool, TextDecoder, TextEncoder });
+// 소제목 are no titles in 수업 자료 either: kept as .head of the paragraph below them
+ps = fileTool.passages(subSeed);
+assert.deepStrictEqual(plain(ps.map(p => p.title + ':' + p.en.flat().length + ':' + p.ko.flat().length)), ['본문 1:3:3']);
+assert.deepStrictEqual(plain(ps[0].en.map(s => s.head || '')), ['Into a New World of Storytelling', 'Two Examples']);
+assert.strictEqual(ps[0].ko.filter(s => s.head).length, 2);
+assert.deepStrictEqual(plain(fileTool.warnings(ps)), []);
 const seed = `본문 1
 ➊ She dives. ➋ She swims.
 * dive: 잠수하다
@@ -443,6 +485,14 @@ else (async () => {
   const sec2 = dec((await fileTool.unzip(fileTool.makeFile(renamed, seed.replace('본문 1', '14-E').replace('본문 2', '프린트 1번'), {})))['Contents/section0.xml']);
   assert.strictEqual((sec2.match(/<hp:t>14-E<\/hp:t>/g) || []).length, 2, 'title in 좌본문 우해석 and 한 줄 해석');
   assert.strictEqual((sec2.match(/<hp:t>프린트 1번<\/hp:t>/g) || []).length, 2);
+  // 소제목: on its own line above the English and the 해석 (좌본문 우해석), and paired, without 문단 번호, in 한 줄 해석
+  const sec3 = dec((await fileTool.unzip(fileTool.makeFile(files, subSeed, {})))['Contents/section0.xml']);
+  const koHead = fileTool.passages(subSeed)[0].ko.filter(s => s.head)[0].head;
+  assert.strictEqual((sec3.match(/<hp:t>Into a New World of Storytelling<\/hp:t>/g) || []).length, 1);
+  assert.strictEqual((sec3.match(new RegExp('<hp:t>' + koHead + '</hp:t>', 'g')) || []).length, 2, '해석 page + 한 줄 해석');
+  const pairP = sec3.slice(sec3.lastIndexOf('<hp:p ', sec3.indexOf('Into a New World of Storytelling<hp:lineBreak/>')));
+  assert.strictEqual(pairP.match(/paraPrIDRef="(\d+)"/)[1], T.blank.match(/paraPrIDRef="(\d+)"/)[1], 'blank-line style, no number');
+  assert.strictEqual(fileTool.pagePlan(T, dec(files['Contents/header.xml']), fileTool.passages(subSeed)).length, 1);
   console.log('수업 자료 파일 checks passed');
 })().catch(e => { console.error(e); process.exit(1); });
 
